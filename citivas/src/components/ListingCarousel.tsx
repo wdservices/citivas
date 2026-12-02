@@ -8,8 +8,8 @@ import { ExploreListing } from '../lib/useExploreData';
 import { getMockImage } from '../lib/mockImages';
 import { isRecentlyListed } from '../lib/formatPrice';
 import { ListingCarouselSkeleton } from './SkeletonLoader';
+import { LISTING_CARD_WIDTH } from './listingLayout';
 
-export const LISTING_CARD_WIDTH = 156;
 const IMAGE_H = Math.round((LISTING_CARD_WIDTH * 2) / 3);
 
 interface ListingCarouselProps {

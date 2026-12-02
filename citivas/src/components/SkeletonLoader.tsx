@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Animated, StyleSheet, ViewStyle, StyleProp } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
-import { LISTING_CARD_WIDTH } from './ListingCarousel';
+import { LISTING_CARD_WIDTH } from './listingLayout';
 
 interface SkeletonBoxProps {
   width?: number | `${number}%`;
