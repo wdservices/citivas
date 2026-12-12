@@ -259,13 +259,18 @@ export function useMyListings(userId: string | null) {
       if (!userId) return { businesses: [], products: [], properties: [], events: [] };
       
       try {
-        const [bizSnap, propGroupSnap, prodGroupSnap, eventGroupSnap, marketplaceSnap, houseListingsSnap] = await Promise.all([
+        const [bizSnap, propGroupSnap, prodGroupSnap, eventGroupSnap, marketplaceSnap, houseListingsSnap, eventsOwnedSnap, eventsOrganizedSnap] = await Promise.all([
           getDocs(query(collection(db, "businesses"), where("ownerId", "==", userId))),
           getDocs(collectionGroup(db, "properties")).catch(() => ({ docs: [] } as any)),
           getDocs(collectionGroup(db, "products")).catch(() => ({ docs: [] } as any)),
           getDocs(collectionGroup(db, "events")).catch(() => ({ docs: [] } as any)),
           getDocs(query(collection(db, "marketplace"), where("ownerId", "==", userId))).catch(() => ({ docs: [] } as any)),
           getDocs(query(collection(db, "house_listings"), where("ownerId", "==", userId))).catch((err) => { console.error("[useMyListings] house_listings query failed:", err); return { docs: [] } as any; }),
+          // Top-level `events` (legacy + individual organizers) — collectionGroup
+          // reads are blocked by Firestore rules unless a recursive-wildcard
+          // match exists, so query the root collection explicitly.
+          getDocs(query(collection(db, "events"), where("ownerId", "==", userId))).catch(() => ({ docs: [] } as any)),
+          getDocs(query(collection(db, "events"), where("organizerId", "==", userId))).catch(() => ({ docs: [] } as any)),
         ]);
 
         const userBizIds = new Set(bizSnap.docs.map((d) => d.id));
@@ -302,7 +307,13 @@ export function useMyListings(userId: string | null) {
         const eventMap = new Map<string, any>();
         eventGroupSnap.docs.forEach((d: any) => {
           const data = d.data();
-          if (data.ownerId === userId || (data.businessId && userBizIds.has(data.businessId))) {
+          if (data.ownerId === userId || data.organizerId === userId || (data.businessId && userBizIds.has(data.businessId))) {
+            eventMap.set(d.id, { id: d.id, ...data });
+          }
+        });
+        [...eventsOwnedSnap.docs, ...eventsOrganizedSnap.docs].forEach((d: any) => {
+          const data = d.data();
+          if (data.ownerId === userId || data.organizerId === userId) {
             eventMap.set(d.id, { id: d.id, ...data });
           }
         });
