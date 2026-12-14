@@ -36,13 +36,19 @@ export function useMiniSites() {
                 .map((d) => propertyDocToMiniSite(d.id, d.data() as any))
             : [];
 
-        // Property-type items from marketplace (shortlet, hotel, apartment, etc.)
+        // Property-type items from marketplace (shortlet, hotel, apartment, etc.).
+        // Filter on the raw document: the mapper gives non-property items a
+        // default propertyType, which previously let phones slip in.
         const PROPERTY_RE = /property|shortlet|hotel|apartment|house|real.estate/i;
         const mpSites =
           mpRes.status === "fulfilled"
             ? mpRes.value.docs
+                .filter((d) => {
+                  const raw = d.data() as any;
+                  const category = String(raw.category ?? raw.type ?? raw.propertyType ?? "");
+                  return PROPERTY_RE.test(category);
+                })
                 .map((d) => marketplaceDocToMiniSite(d.id, d.data() as any))
-                .filter((s) => PROPERTY_RE.test(s.type) || PROPERTY_RE.test(s.propertyType ?? ""))
             : [];
 
         // Merge live sources, dedupe by slug (house_listings wins over marketplace)

@@ -29,8 +29,12 @@ export default function AdminMiniSitesPage() {
 
       const PROPERTY_RE = /property|shortlet|hotel|apartment|house|real.estate/i
       const mpSites = mpSnap.docs
+        .filter((d) => {
+          const raw = d.data() as any
+          const category = String(raw.category ?? raw.type ?? raw.propertyType ?? '')
+          return PROPERTY_RE.test(category)
+        })
         .map((d) => marketplaceDocToMiniSite(d.id, d.data() as any))
-        .filter((s) => PROPERTY_RE.test(s.type) || PROPERTY_RE.test(s.propertyType ?? ''))
 
       const slugMap = new Map<string, MiniSite>()
       for (const s of [...mpSites, ...userSites]) {
