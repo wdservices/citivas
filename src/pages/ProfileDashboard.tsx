@@ -3,7 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, Building2, ShoppingBag, Home, Calendar, Megaphone,
   Plus, LayoutDashboard, MapPin, Trash2, Edit3, Ticket,
-  ChevronRight, Loader2, FileText, Info, CalendarClock, Image as ImageIcon, Hotel, UtensilsCrossed
+  ChevronRight, Loader2, FileText, Info, CalendarClock, Image as ImageIcon, Hotel, UtensilsCrossed,
+  History, Lock, RefreshCw
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,17 +16,22 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { db } from "@/lib/firebase";
 import { getDoc, doc } from "firebase/firestore";
-import { useMyListings, useBusinessChildren, useUpdateDoc, useDeleteDoc, useMyEventOrders, useMyTicketOrders, useMyAttendedEvents } from "@/lib/useFirestore";
+import { useMyListings, useBusinessChildren, useUpdateDoc, useDeleteDoc, useMyEventOrders, useMyTicketOrders, useMyAttendedEvents, useMyActivityLogs } from "@/lib/useFirestore";
 import ImageUpload from "@/components/ImageUpload";
 import { AddressPicker } from "@/components/AddressPicker";
 import { CreateListingWizard } from "@/components/CreateListingWizard";
 import { type ListingKind } from "@/lib/listingSchema";
 import { CLOUDINARY_FOLDERS, deleteImagesFromCloudinary, collectPublicIdsForListing } from "@/lib/cloudinary";
 import { logActivity } from "@/lib/activityLog";
+import { ACTION_COLORS, actionLabel } from "@/lib/activityLabels";
 import { getMockImage } from "@/lib/mockImages";
 import {
   NIGERIAN_STATES, STATE_CITIES, BUSINESS_CATEGORIES,
@@ -90,6 +96,10 @@ const ProfileDashboard = () => {
   const [deleteStep, setDeleteStep] = useState<0 | 1 | 2>(0); // 0=closed, 1=first confirm, 2=second confirm
   const [deleting, setDeleting] = useState(false);
 
+  // ── Cancel event registration ──
+  const [cancelTarget, setCancelTarget] = useState<{ orderId: string; eventId: string; title: string; date: string } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+
   // ── Edit mode ──
   const [editTarget, setEditTarget] = useState<{ id: string; type: string; data: any } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -149,6 +159,53 @@ const ProfileDashboard = () => {
   const { data: myTicketOrders = [] } = useMyTicketOrders(user?.id || null);
   const attendedEventIds = [...new Set(myTicketOrders.map((o: any) => o.eventId).filter(Boolean))];
   const { data: attendedEvents = [] } = useMyAttendedEvents(user?.id || null, attendedEventIds);
+
+  // ── The signed-in user's own activity history ──
+  const { data: myActivity = [], isLoading: loadingActivity } = useMyActivityLogs(user?.id || null);
+
+  // One row per registration (newest first), resilient to a missing event doc.
+  const myRegistrations = useMemo(() => {
+    return [...myTicketOrders]
+      .sort((a: any, b: any) => {
+        const ta = a.createdAt?.toMillis?.() ?? Date.parse(a.createdAt || 0) ?? 0;
+        const tb = b.createdAt?.toMillis?.() ?? Date.parse(b.createdAt || 0) ?? 0;
+        return tb - ta;
+      })
+      .map((order: any) => {
+        const evt = attendedEvents.find((e: any) => e.id === order.eventId);
+        return {
+          order,
+          event: evt || null,
+          title: evt?.title || order.eventTitle || "Untitled Event",
+          date: evt?.endDate || evt?.startDate || "",
+          startDate: evt?.startDate || evt?.endDate || "",
+          location: evt?.location || "",
+        };
+      });
+  }, [myTicketOrders, attendedEvents]);
+
+  /**
+   * Registrations stay locked until the event has ended, so users cannot
+   * drop a spot for an event that hasn't happened yet. Past events can be
+   * cleared from the dashboard.
+   */
+  const eventHasEnded = (date: string) => {
+    if (!date) return true; // unknown date → allow cleanup
+    const d = new Date(date);
+    if (isNaN(d.getTime())) return true;
+    d.setHours(23, 59, 59, 999);
+    return Date.now() > d.getTime();
+  };
+
+  const formatActivityTime = (log: any) => {
+    if (log?.timestamp?.toDate) return log.timestamp.toDate().toLocaleString();
+    if (log?.timestamp?.seconds) return new Date(log.timestamp.seconds * 1000).toLocaleString();
+    if (log?.createdAt) {
+      const d = new Date(log.createdAt);
+      if (!isNaN(d.getTime())) return d.toLocaleString();
+    }
+    return "";
+  };
 
   const eventAnalytics = useMemo(() => {
     let totalCapacity = 0;
@@ -301,6 +358,43 @@ const ProfileDashboard = () => {
   const cancelDelete = () => {
     setDeleteTarget(null);
     setDeleteStep(0);
+  };
+
+  const requestCancelRegistration = (order: any, title: string, date: string) => {
+    if (!eventHasEnded(date)) {
+      toast({
+        title: "Registration locked",
+        description: `"${title}" hasn't happened yet. You can remove this registration after the event date.`,
+        variant: "destructive",
+      });
+      return;
+    }
+    setCancelTarget({ orderId: order.id, eventId: order.eventId, title, date });
+  };
+
+  const handleCancelRegistration = async () => {
+    if (!cancelTarget || !user) return;
+    setCancelling(true);
+    try {
+      await deleteTicketOrder.mutateAsync(cancelTarget.orderId);
+      logActivity({
+        userId: user.id,
+        userEmail: user.email,
+        userName: user.name,
+        action: "cancel_registration",
+        targetType: "event",
+        targetId: cancelTarget.eventId,
+        targetName: cancelTarget.title,
+        details: `Cancelled registration for: ${cancelTarget.title}`,
+      });
+      toast({ title: "Registration removed", description: `You are no longer registered for "${cancelTarget.title}".` });
+      setCancelTarget(null);
+    } catch (err) {
+      console.error(err);
+      toast({ title: "Failed to remove registration", variant: "destructive" });
+    } finally {
+      setCancelling(false);
+    }
   };
 
   const handleEditClick = async (item: ListingItem, type: string) => {
@@ -492,18 +586,20 @@ const ProfileDashboard = () => {
           <TabsList className="bg-card border border-border/50 p-1 rounded-xl mb-8 w-fit">
             <TabsTrigger value="overview" className="rounded-lg font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground px-4">Overview</TabsTrigger>
             <TabsTrigger value="listings" className="rounded-lg font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground px-4">My Listings</TabsTrigger>
-            <TabsTrigger value="events" className="rounded-lg font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground px-4">My Events</TabsTrigger>
+            <TabsTrigger value="events" className="rounded-lg font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground px-4">Events &amp; Tickets</TabsTrigger>
             <TabsTrigger value="ads" className="rounded-lg font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground px-4">Ad Manager</TabsTrigger>
+            <TabsTrigger value="activity" className="rounded-lg font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground px-4">Activity</TabsTrigger>
           </TabsList>
 
           {/* Overview */}
           <TabsContent value="overview" className="space-y-6">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
               {[
                 { icon: Building2, label: "Businesses", count: myBusinesses.length, color: "primary" },
                 { icon: ShoppingBag, label: "Products", count: myProducts.length, color: "accent" },
                 { icon: Home, label: "Properties", count: myProperties.length, color: "success" },
                 { icon: Calendar, label: "Events", count: myEvents.length, color: "primary" },
+                { icon: Ticket, label: "Registered", count: myRegistrations.length, color: "accent" },
               ].map((stat) => (
                 <Card key={stat.label} className="border-border/50">
                   <CardContent className="p-5">
@@ -963,41 +1059,56 @@ const ProfileDashboard = () => {
               </div>
             )}
 
-            {/* Attended Events */}
-            {attendedEvents.length > 0 && (
+            {/* Registered Events (attended) */}
+            {myRegistrations.length > 0 && (
               <div className="space-y-3 pt-4 border-t border-border/50">
-                <h4 className="font-bold text-sm text-foreground">My Tickets ({attendedEvents.length})</h4>
-                {attendedEvents.map((evt: any) => {
-                  const myOrder = myTicketOrders.find((o: any) => o.eventId === evt.id);
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-sm text-foreground">Registered Events ({myRegistrations.length})</h4>
+                  <span className="text-xs text-muted-foreground">Upcoming registrations are locked until the event ends</span>
+                </div>
+                {myRegistrations.map((reg) => {
+                  const { order, title, startDate, location } = reg;
+                  const locked = !eventHasEnded(reg.date);
                   return (
-                    <div key={evt.id} className="bg-card border border-border/50 rounded-xl p-4 hover:border-primary/30 transition-all">
+                    <div key={order.id} className="bg-card border border-border/50 rounded-xl p-4 hover:border-primary/30 transition-all">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex-1 min-w-0">
-                          <h5 className="font-bold text-sm text-foreground truncate">{evt.title || "Untitled Event"}</h5>
+                          <div className="flex items-center gap-2">
+                            <h5 className="font-bold text-sm text-foreground truncate">{title}</h5>
+                            {locked ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">
+                                <Lock className="w-3 h-3" /> Locked
+                              </span>
+                            ) : (
+                              <span className="inline-flex px-2 py-0.5 rounded-full bg-muted text-muted-foreground text-[10px] font-bold uppercase">Past</span>
+                            )}
+                          </div>
                           <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
-                            {evt.startDate && <span>{new Date(evt.startDate).toLocaleDateString()}</span>}
-                            {evt.location && <span className="truncate">{evt.location}</span>}
+                            {startDate && <span>{new Date(startDate).toLocaleDateString()}</span>}
+                            {location && <span className="truncate">{location}</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-4 shrink-0">
                           <div className="text-center">
                             <p className="text-[10px] font-bold uppercase text-muted-foreground">My Ticket</p>
-                            <p className="font-bold text-sm text-primary">{myOrder?.ticketTier || "General"}</p>
+                            <p className="font-bold text-sm text-primary">{order.ticketTier || "General"}</p>
                           </div>
                           <div className="text-center">
                             <p className="text-[10px] font-bold uppercase text-muted-foreground">Paid</p>
-                            <p className="font-bold text-sm text-green-600">₦{Number(myOrder?.amount || 0).toLocaleString()}</p>
+                            <p className="font-bold text-sm text-green-600">₦{Number(order.amount || order.totalAmount || 0).toLocaleString()}</p>
                           </div>
                           <div className="text-center">
                             <p className="text-[10px] font-bold uppercase text-muted-foreground">Qty</p>
-                            <p className="font-bold text-sm">{Number(myOrder?.quantity || 1)}</p>
+                            <p className="font-bold text-sm">{Number(order.quantity || 1)}</p>
                           </div>
                           <button
-                            onClick={(e) => { e.stopPropagation(); deleteTicketOrder.mutate(myOrder.id); }}
-                            className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-all"
-                            aria-label="Cancel ticket"
+                            onClick={() => requestCancelRegistration(order, title, reg.date)}
+                            disabled={locked}
+                            title={locked ? "You can remove this registration after the event date" : "Remove registration"}
+                            className={`p-1.5 rounded-lg transition-all ${locked ? "text-muted-foreground/30 cursor-not-allowed" : "text-muted-foreground hover:text-destructive hover:bg-destructive/10"}`}
+                            aria-label="Cancel registration"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            {locked ? <Lock className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}
                           </button>
                         </div>
                       </div>
@@ -1030,7 +1141,7 @@ const ProfileDashboard = () => {
                   </div>
                 ))}
               </div>
-            ) : myEvents.length === 0 && attendedEvents.length === 0 && (
+            ) : myEvents.length === 0 && myRegistrations.length === 0 && (
               <div className="text-center py-16 bg-card/30 rounded-2xl border border-dashed border-border">
                 <p className="text-muted-foreground mb-3">No events yet</p>
                 <Button size="sm" variant="outline" onClick={() => openCreateWizard("event")}>
@@ -1050,6 +1161,60 @@ const ProfileDashboard = () => {
                 <Megaphone className="w-4 h-4 mr-2" /> Start Advertising
               </Button>
             </div>
+          </TabsContent>
+
+          {/* Activity */}
+          <TabsContent value="activity" className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold">My Activity</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">Everything you do on Citivas, in one place</p>
+              </div>
+              <span className="text-xs font-bold text-muted-foreground bg-accent px-3 py-1.5 rounded-full">{myActivity.length} record{myActivity.length === 1 ? "" : "s"}</span>
+            </div>
+
+            {loadingActivity ? (
+              <div className="space-y-3" aria-busy="true" aria-label="Loading activity">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="bg-card border border-border/50 rounded-xl p-4 flex items-center gap-3">
+                    <Skeleton className="h-9 w-9 rounded-full" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-3.5 w-1/3" />
+                      <Skeleton className="h-3 w-2/3" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : myActivity.length === 0 ? (
+              <div className="text-center py-16 bg-card/30 rounded-2xl border border-dashed border-border">
+                <History className="w-12 h-12 mx-auto text-muted-foreground/30 mb-3" />
+                <p className="text-muted-foreground">No activity yet</p>
+                <p className="text-xs text-muted-foreground/70 mt-1">Your sign-ins, listings, registrations and payments will appear here.</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {myActivity.map((log: any) => (
+                  <div key={log.id} className="bg-card border border-border/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                      <History className="w-4 h-4 text-primary" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${ACTION_COLORS[log.action] || "bg-gray-100 text-gray-800"}`}>
+                          {actionLabel(log.action)}
+                        </span>
+                        {log.targetName && <span className="text-sm font-semibold text-foreground truncate">{log.targetName}</span>}
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1 break-words">{log.details || actionLabel(log.action)}</p>
+                    </div>
+                    <div className="text-left sm:text-right shrink-0">
+                      <p className="text-[11px] text-muted-foreground">{formatActivityTime(log)}</p>
+                      {log.targetType && <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mt-0.5">{log.targetType}</p>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </TabsContent>
         </Tabs>
       </div>
@@ -1108,6 +1273,28 @@ const ProfileDashboard = () => {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* ── Cancel registration confirmation ── */}
+      <AlertDialog open={!!cancelTarget} onOpenChange={(open) => { if (!open && !cancelling) setCancelTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove registration for "{cancelTarget?.title}"?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes the event from your dashboard and releases your ticket. You can register again later while spots remain.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cancelling}>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={cancelling}
+              onClick={(e) => { e.preventDefault(); handleCancelRegistration(); }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {cancelling ? "Removing..." : "Remove registration"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* ── Edit Dialog ── */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>

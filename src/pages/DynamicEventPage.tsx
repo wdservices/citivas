@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useParams, useNavigate } from "react-router-dom";
 import {
-  Calendar, MapPin, Clock, Users, Ticket, Heart, Share2, ArrowLeft,
+  Calendar, MapPin, Clock, Users, Ticket, Heart, Share2, ArrowLeft, ArrowRight,
   CreditCard, Smartphone, Wallet, X, Loader2, CheckCircle2, User, Mail, Phone,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -177,6 +177,9 @@ const DynamicEventPage = () => {
       setStep('success');
       qc.invalidateQueries({ queryKey: ["myEventOrders"] });
       qc.invalidateQueries({ queryKey: ["ticket_orders"] });
+      qc.invalidateQueries({ queryKey: ["myTicketOrders"] });
+      qc.invalidateQueries({ queryKey: ["myAttendedEvents"] });
+      qc.invalidateQueries({ queryKey: ["myActivityLogs"] });
       toast({ title: 'You are registered!', description: `Your spot for "${event.title}" is confirmed.` });
     } catch (err) {
       console.error(err);

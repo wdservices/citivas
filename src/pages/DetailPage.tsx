@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { ChatWidget } from "@/components/ChatWidget";
 import { BusinessChatInbox } from "@/components/BusinessChatInbox";
 import { DetailPageSkeleton } from "@/components/ui/ListingSkeletons";
+import { logActivity } from "@/lib/activityLog";
 
 type DetailData = {
   title: string;
@@ -243,6 +244,16 @@ const DetailPage = () => {
         rating: reviewRating,
         comment: reviewComment.trim(),
         createdAt: serverTimestamp(),
+      });
+      logActivity({
+        userId: user.id,
+        userEmail: user.email || "",
+        userName: user.name || "",
+        action: "submit_review",
+        targetType: (data as any)?.category === "Event" ? "event" : "business",
+        targetId: id,
+        targetName: (data as any)?.title || "",
+        details: `Submitted a ${reviewRating}-star review`,
       });
       toast({ title: "Review submitted!" });
       setReviewComment("");

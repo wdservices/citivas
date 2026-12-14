@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
 import { db } from '@/lib/firebase'
 import { collection, query, where, orderBy, limit, getDocs } from 'firebase/firestore'
-import { Search, Download, Clock, User, FileText, Filter } from 'lucide-react'
+import { Search, Download, Clock, User, FileText, Filter, RefreshCw } from 'lucide-react'
 import { AdminTableRowsSkeleton } from '@/components/ui/ListingSkeletons'
+import { ACTION_LABELS, ACTION_COLORS, actionLabel } from '@/lib/activityLabels'
 
 interface ActivityLog {
   id: string
@@ -18,36 +19,11 @@ interface ActivityLog {
   createdAt: string
 }
 
-const ACTION_LABELS: Record<string, string> = {
-  create_listing: 'Created Listing',
-  edit_listing: 'Edited Listing',
-  delete_listing: 'Deleted Listing',
-  create_event: 'Created Event',
-  edit_event: 'Edited Event',
-  delete_event: 'Deleted Event',
-  fund_wallet: 'Funded Wallet',
-  withdraw: 'Withdrew Funds',
-  register_event: 'Registered for Event',
-  submit_review: 'Submitted Review',
-  sign_in: 'Signed In',
-  sign_out: 'Signed Out',
-  sign_up: 'Signed Up',
-}
-
-const ACTION_COLORS: Record<string, string> = {
-  create_listing: 'bg-green-100 text-green-800',
-  create_event: 'bg-green-100 text-green-800',
-  edit_listing: 'bg-blue-100 text-blue-800',
-  edit_event: 'bg-blue-100 text-blue-800',
-  delete_listing: 'bg-red-100 text-red-800',
-  delete_event: 'bg-red-100 text-red-800',
-  fund_wallet: 'bg-emerald-100 text-emerald-800',
-  withdraw: 'bg-orange-100 text-orange-800',
-  register_event: 'bg-purple-100 text-purple-800',
-  submit_review: 'bg-yellow-100 text-yellow-800',
-  sign_in: 'bg-gray-100 text-gray-800',
-  sign_out: 'bg-gray-100 text-gray-800',
-  sign_up: 'bg-indigo-100 text-indigo-800',
+function activityTime(log: ActivityLog): number {
+  if (log.timestamp?.toMillis) return log.timestamp.toMillis()
+  if (log.timestamp?.seconds) return log.timestamp.seconds * 1000
+  if (log.createdAt) return new Date(log.createdAt).getTime() || 0
+  return 0
 }
 
 function formatDate(timestamp: any, createdAt: string): string {
@@ -80,7 +56,7 @@ function exportToPDF(logs: ActivityLog[], searchEmail: string) {
       <td style="padding:8px;border:1px solid #ddd;font-size:13px">${formatDate(log.timestamp, log.createdAt)}</td>
       <td style="padding:8px;border:1px solid #ddd;font-size:13px">${log.userName || '—'}</td>
       <td style="padding:8px;border:1px solid #ddd;font-size:13px">${log.userEmail}</td>
-      <td style="padding:8px;border:1px solid #ddd;font-size:13px"><span style="padding:2px 8px;border-radius:12px;font-size:12px;background:#f0f0f0">${ACTION_LABELS[log.action] || log.action}</span></td>
+      <td style="padding:8px;border:1px solid #ddd;font-size:13px"><span style="padding:2px 8px;border-radius:12px;font-size:12px;background:#f0f0f0">${actionLabel(log.action)}</span></td>
       <td style="padding:8px;border:1px solid #ddd;font-size:13px">${log.targetType}</td>
       <td style="padding:8px;border:1px solid #ddd;font-size:13px">${log.targetName || '—'}</td>
       <td style="padding:8px;border:1px solid #ddd;font-size:13px">${log.details || '—'}</td>
@@ -138,20 +114,20 @@ export default function AdminActivityLogsPage() {
   const fetchLogs = async () => {
     setLoading(true)
     try {
-      let q
-      const constraints: any[] = [orderBy('timestamp', 'desc'), limit(200)]
-
-      if (searchEmail.trim()) {
-        q = query(collection(db, 'activity_logs'), where('userEmail', '==', searchEmail.trim()), ...constraints)
-      } else {
-        q = query(collection(db, 'activity_logs'), ...constraints)
-      }
+      const email = searchEmail.trim()
+      // Avoid a composite index: filter by email alone, or fetch the latest
+      // 200 by timestamp. Sorting happens client-side either way.
+      const q = email
+        ? query(collection(db, 'activity_logs'), where('userEmail', '==', email), limit(200))
+        : query(collection(db, 'activity_logs'), orderBy('timestamp', 'desc'), limit(200))
 
       const snapshot = await getDocs(q)
       let results: ActivityLog[] = snapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       })) as ActivityLog[]
+
+      results.sort((a, b) => activityTime(b) - activityTime(a))
 
       if (searchAction) {
         results = results.filter(log => log.action === searchAction)
@@ -166,6 +142,12 @@ export default function AdminActivityLogsPage() {
     }
   }
 
+  // Show the latest activity immediately instead of an empty search prompt.
+  useEffect(() => {
+    fetchLogs()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
     fetchLogs()
@@ -178,15 +160,25 @@ export default function AdminActivityLogsPage() {
           <h1 className="text-2xl font-bold text-ink">Activity Logs</h1>
           <p className="text-sm text-ink/60 mt-1">Track all user activities on Citivas</p>
         </div>
-        {logs.length > 0 && (
+        <div className="flex items-center gap-2">
           <button
-            onClick={() => exportToPDF(logs, searchEmail)}
-            className="flex items-center gap-2 px-4 py-2 bg-marigold text-ink rounded-xl font-semibold hover:bg-marigold/90 transition-colors"
+            onClick={fetchLogs}
+            disabled={loading}
+            className="flex items-center gap-2 px-4 py-2 bg-white border border-sand-200 text-ink rounded-xl font-semibold hover:bg-sand-50 transition-colors disabled:opacity-50"
           >
-            <Download className="w-4 h-4" />
-            Export PDF
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
-        )}
+          {logs.length > 0 && (
+            <button
+              onClick={() => exportToPDF(logs, searchEmail)}
+              className="flex items-center gap-2 px-4 py-2 bg-marigold text-ink rounded-xl font-semibold hover:bg-marigold/90 transition-colors"
+            >
+              <Download className="w-4 h-4" />
+              Export PDF
+            </button>
+          )}
+        </div>
       </div>
 
       <form onSubmit={handleSearch} className="bg-white rounded-xl border border-sand-200 p-4">
@@ -282,7 +274,7 @@ export default function AdminActivityLogsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-semibold ${ACTION_COLORS[log.action] || 'bg-gray-100 text-gray-800'}`}>
-                        {ACTION_LABELS[log.action] || log.action}
+                        {actionLabel(log.action)}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-sm text-ink capitalize">{log.targetType}</td>

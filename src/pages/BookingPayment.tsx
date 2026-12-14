@@ -4,6 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { User, Lock, CreditCard, Wallet, ShieldCheck, Check, CalendarPlus, MapPin, Users } from "lucide-react";
+import { logActivity } from "@/lib/activityLog";
 
 declare global {
   interface Window {
@@ -151,6 +152,18 @@ export default function BookingPayment() {
             status: "Confirmed",
             createdAt: serverTimestamp(),
           }).then(() => {
+            if (user) {
+              logActivity({
+                userId: user.id,
+                userEmail: user.email || email,
+                userName: user.name || `${firstName} ${lastName}`.trim(),
+                action: "create_booking",
+                targetType: "property",
+                targetId: state.propertyId,
+                targetName: state.propertyTitle,
+                details: `Booked ${state.roomName} for ${state.nights} night(s): ₦${totalWithTax.toLocaleString()}`,
+              });
+            }
             setIsPaid(true);
             setIsProcessing(false);
           }).catch((e: any) => {

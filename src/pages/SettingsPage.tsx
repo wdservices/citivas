@@ -13,6 +13,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useRegion } from "@/contexts/RegionContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { logActivity } from "@/lib/activityLog";
 import { collection, query, where, getDocs, doc, getDoc, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
@@ -101,9 +102,19 @@ const SettingsPage = () => {
     setSaving(true);
     setSaveMsg("");
     try {
+      const fullName = [firstName, lastName].filter(Boolean).join(" ");
       await updateDoc(doc(db, "users", user.id), {
-        name: [firstName, lastName].filter(Boolean).join(" "),
+        name: fullName,
         phone,
+      });
+      logActivity({
+        userId: user.id,
+        userEmail: user.email || "",
+        userName: fullName || user.name || "",
+        action: "update_profile",
+        targetType: "auth",
+        targetName: "Account settings",
+        details: "Updated account name/phone",
       });
       setSaveMsg("Account info saved.");
       setTimeout(() => setSaveMsg(""), 3000);

@@ -20,6 +20,7 @@ import { AddressPicker } from "@/components/AddressPicker";
 import { getMockImage } from "@/lib/mockImages";
 import { ChatWidget } from "@/components/ChatWidget";
 import { MarketplaceDetailSkeleton } from "@/components/ui/ListingSkeletons";
+import { logActivity } from "@/lib/activityLog";
 
 type ProductData = {
   id: string;
@@ -211,6 +212,16 @@ const MarketplaceDetailPage = () => {
         rating: reviewRating,
         comment: reviewComment.trim(),
         createdAt: serverTimestamp(),
+      });
+      logActivity({
+        userId: user.id,
+        userEmail: user.email || "",
+        userName: user.name || "",
+        action: "submit_review",
+        targetType: "product",
+        targetId: id,
+        targetName: (product as any)?.title || "",
+        details: `Submitted a ${reviewRating}-star review`,
       });
       toast({ title: "Review submitted!" });
       setReviewComment("");

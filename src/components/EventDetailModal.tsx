@@ -158,6 +158,9 @@ const EventDetailModal: React.FC<EventDetailModalProps> = ({ event, isOpen, onCl
       setStep('success');
       qc.invalidateQueries({ queryKey: ["myEventOrders"] });
       qc.invalidateQueries({ queryKey: ["ticket_orders"] });
+      qc.invalidateQueries({ queryKey: ["myTicketOrders"] });
+      qc.invalidateQueries({ queryKey: ["myAttendedEvents"] });
+      qc.invalidateQueries({ queryKey: ["myActivityLogs"] });
       toast({ title: 'You are registered!', description: `Your spot for "${event.title}" is confirmed.` });
     } catch (err) {
       console.error(err);

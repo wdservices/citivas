@@ -23,8 +23,10 @@ type UploadOptions = {
 export const CLOUDINARY_FOLDERS = {
   EVENTS: 'events',
   BUSINESS: 'businesses',
+  BUSINESSES: 'businesses', // alias kept for existing call sites
   USERS: 'users',
   LISTINGS: 'listings',
+  MARKETPLACE: 'marketplace',
   TICKETS: 'tickets',
   AVATARS: 'avatars',
   PROPERTIES: 'properties',

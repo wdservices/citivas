@@ -41,7 +41,7 @@ export function useCollection<T = any>(
 ) {
   const cfg = (CACHE as any)[collectionName] || { staleTime: 5 * 60_000, gcTime: 30 * 60_000 };
   return useQuery({
-    queryKey: [collectionName, filters?.map(f => `${f.field}${f.op}${f.value}`).join("|"), maxLimit],
+    queryKey: [collectionName, filters?.map((f: any) => `${f.field}${f.op}${f.value}`).join("|"), maxLimit],
     queryFn: async () => {
       let q: any = collection(db, collectionName);
       if (filters?.length) {
@@ -51,7 +51,7 @@ export function useCollection<T = any>(
         q = query(q, fsLimit(maxLimit));
       }
       const snap = await getDocs(q);
-      return snap.docs.map((d) => ({ id: d.id, ...d.data() })) as T[];
+      return snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as T[];
     },
     staleTime: cfg.staleTime,
     gcTime: cfg.gcTime,
@@ -388,21 +388,53 @@ export function useMyTicketOrders(userId: string | null) {
 
 /** Fetch events a user has tickets for */
 export function useMyAttendedEvents(userId: string | null, eventIds: string[]) {
+  const key = [...eventIds].sort().join(",");
   return useQuery({
-    queryKey: ["myAttendedEvents", userId, eventIds.sort().join(",")],
+    queryKey: ["myAttendedEvents", userId, key],
     queryFn: async () => {
       if (!userId || eventIds.length === 0) return [];
-      const snap = await getDocs(
-        query(collection(db, "businesses"), where("category", "==", "Event"))
+      const uniqueIds = [...new Set(eventIds)];
+      const rows = await Promise.all(
+        uniqueIds.map(async (id) => {
+          // Events created in the app live in the top-level `events`
+          // collection; older/demo events may still be `businesses` docs.
+          const direct = await getDoc(doc(db, "events", id)).catch(() => null);
+          if (direct?.exists()) return { id, ...direct.data() };
+          const legacy = await getDoc(doc(db, "businesses", id)).catch(() => null);
+          if (legacy?.exists()) return { id, ...legacy.data() };
+          return null;
+        })
       );
-      // Filter in-memory since we need to match eventIds from orders
-      return snap.docs
-        .map((d) => ({ id: d.id, ...d.data() } as any))
-        .filter((e) => eventIds.includes(e.id));
+      return rows.filter(Boolean) as any[];
     },
     enabled: !!userId && eventIds.length > 0,
-    staleTime: 2 * 60_000,
+    staleTime: 60_000,
     gcTime: 10 * 60_000,
+  });
+}
+
+/** Fetch the signed-in user's own activity history (newest first). */
+export function useMyActivityLogs(userId: string | null, max = 100) {
+  return useQuery({
+    queryKey: ["myActivityLogs", userId, max],
+    queryFn: async () => {
+      if (!userId) return [];
+      // No orderBy here: a userId+timestamp query would need a composite
+      // index; the per-user history is small, so sort client-side.
+      const snap = await getDocs(
+        query(collection(db, "activity_logs"), where("userId", "==", userId), fsLimit(max))
+      );
+      return snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a: any, b: any) => {
+          const ta = a.timestamp?.toMillis?.() ?? Date.parse(a.createdAt || 0) ?? 0;
+          const tb = b.timestamp?.toMillis?.() ?? Date.parse(b.createdAt || 0) ?? 0;
+          return tb - ta;
+        });
+    },
+    enabled: !!userId,
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,
   });
 }
 
@@ -448,6 +480,12 @@ export function useDeleteDoc(collectionName: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: [collectionName] });
       qc.invalidateQueries({ queryKey: ["myListings"] });
+      if (collectionName === "ticket_orders") {
+        // Cancelling a registration must refresh the buyer's dashboards.
+        qc.invalidateQueries({ queryKey: ["myTicketOrders"] });
+        qc.invalidateQueries({ queryKey: ["myAttendedEvents"] });
+        qc.invalidateQueries({ queryKey: ["myEventOrders"] });
+      }
     },
   });
 }
