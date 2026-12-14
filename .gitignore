@@ -54,3 +54,6 @@ citivas/phone-screen.png
 
 # Firestore rules kept local only
 firestore.rules
+
+# Firebase CLI cache
+.firebase/
