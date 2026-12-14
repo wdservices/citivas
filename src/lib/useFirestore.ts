@@ -427,8 +427,8 @@ export function useMyActivityLogs(userId: string | null, max = 100) {
       return snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
         .sort((a: any, b: any) => {
-          const ta = a.timestamp?.toMillis?.() ?? Date.parse(a.createdAt || 0) ?? 0;
-          const tb = b.timestamp?.toMillis?.() ?? Date.parse(b.createdAt || 0) ?? 0;
+          const ta = a.timestamp?.toMillis?.() ?? (Date.parse(a.createdAt || "") || 0);
+          const tb = b.timestamp?.toMillis?.() ?? (Date.parse(b.createdAt || "") || 0);
           return tb - ta;
         });
     },

@@ -167,8 +167,8 @@ const ProfileDashboard = () => {
   const myRegistrations = useMemo(() => {
     return [...myTicketOrders]
       .sort((a: any, b: any) => {
-        const ta = a.createdAt?.toMillis?.() ?? Date.parse(a.createdAt || 0) ?? 0;
-        const tb = b.createdAt?.toMillis?.() ?? Date.parse(b.createdAt || 0) ?? 0;
+        const ta = a.createdAt?.toMillis?.() ?? (Date.parse(a.createdAt || "") || 0);
+        const tb = b.createdAt?.toMillis?.() ?? (Date.parse(b.createdAt || "") || 0);
         return tb - ta;
       })
       .map((order: any) => {
