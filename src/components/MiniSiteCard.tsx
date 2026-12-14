@@ -54,10 +54,16 @@ const MiniSiteCard = ({ site, compact = false }: Props) => {
 
         <div className="mt-auto flex items-center justify-between border-t border-border pt-3">
           <span className="text-sm font-semibold text-foreground">
-            {formatNaira(site.priceFrom)}
-            <span className="text-xs font-normal text-muted-foreground">
-              {isFood ? " avg / plate" : " / night"}
-            </span>
+            {site.priceFrom > 0 ? (
+              <>
+                {formatNaira(site.priceFrom)}
+                <span className="text-xs font-normal text-muted-foreground">
+                  {isFood ? " avg / plate" : " / night"}
+                </span>
+              </>
+            ) : (
+              <span className="text-xs font-normal text-muted-foreground">Rates on request</span>
+            )}
           </span>
           <span className="text-xs font-semibold uppercase tracking-wider text-primary">
             {isFood ? "Order" : "Book"}

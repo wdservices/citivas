@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { collection, getDocs, setDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { Trash2, RotateCcw, UtensilsCrossed, BedDouble, Building, Search } from 'lucide-react'
-import { MINI_SITES } from '@/data/admin/miniSites'
 import { AdminTableRowsSkeleton } from '@/components/ui/ListingSkeletons'
+import { MiniSite, propertyDocToMiniSite, marketplaceDocToMiniSite } from '@/content/miniSites'
 
 export default function AdminMiniSitesPage() {
+  const [sites, setSites] = useState<MiniSite[]>([])
   const [removed, setRemoved] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
@@ -14,10 +15,30 @@ export default function AdminMiniSitesPage() {
   const load = async () => {
     setLoading(true)
     try {
-      const snap = await getDocs(collection(db, 'mini_site_removals'))
-      setRemoved(new Set(snap.docs.map((d) => d.id)))
+      const [removalSnap, propSnap, mpSnap] = await Promise.all([
+        getDocs(collection(db, 'mini_site_removals')),
+        getDocs(collection(db, 'house_listings')),
+        getDocs(collection(db, 'marketplace')),
+      ])
+      setRemoved(new Set(removalSnap.docs.map((d) => d.id)))
+
+      // Same live sources as the public mini-sites page — no seeded demos.
+      const userSites = propSnap.docs
+        .filter((d) => (d.data() as any).miniSiteActive === true)
+        .map((d) => propertyDocToMiniSite(d.id, d.data() as any))
+
+      const PROPERTY_RE = /property|shortlet|hotel|apartment|house|real.estate/i
+      const mpSites = mpSnap.docs
+        .map((d) => marketplaceDocToMiniSite(d.id, d.data() as any))
+        .filter((s) => PROPERTY_RE.test(s.type) || PROPERTY_RE.test(s.propertyType ?? ''))
+
+      const slugMap = new Map<string, MiniSite>()
+      for (const s of [...mpSites, ...userSites]) {
+        if (!slugMap.has(s.slug)) slugMap.set(s.slug, s)
+      }
+      setSites(Array.from(slugMap.values()).sort((a, b) => a.name.localeCompare(b.name)))
     } catch (e) {
-      console.error('Failed to load mini site removals', e)
+      console.error('Failed to load mini sites', e)
     } finally {
       setLoading(false)
     }
@@ -43,8 +64,11 @@ export default function AdminMiniSitesPage() {
     }
   }
 
-  const rows = MINI_SITES.filter(
-    (s) => !query || s.name.toLowerCase().includes(query.toLowerCase()) || s.city.toLowerCase().includes(query.toLowerCase())
+  const rows = useMemo(
+    () => sites.filter(
+      (s) => !query || s.name.toLowerCase().includes(query.toLowerCase()) || s.city.toLowerCase().includes(query.toLowerCase())
+    ),
+    [sites, query]
   )
 
   const iconFor = (t: string) => (t === 'restaurant' ? UtensilsCrossed : t === 'hotel' ? Building : BedDouble)
@@ -54,7 +78,7 @@ export default function AdminMiniSitesPage() {
       <header>
         <h1 className="font-display text-2xl font-extrabold text-ink">Mini Websites</h1>
         <p className="mt-1 text-sm text-sand-500">
-          Hotel, shortlet and restaurant storefronts seeded by Citivas admin. Removing one hides it everywhere in the app.
+          Live hotel, shortlet and restaurant storefronts. Hiding one removes it from the public mini-sites page and landing page.
         </p>
       </header>
 
@@ -83,6 +107,14 @@ export default function AdminMiniSitesPage() {
           <tbody className="divide-y divide-sand-200">
             {loading ? (
               <AdminTableRowsSkeleton cols={6} rows={6} asTable />
+            ) : rows.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-5 py-12 text-center text-sand-500">
+                  {sites.length === 0
+                    ? 'No mini websites yet — they appear here when a host publishes a property mini site.'
+                    : 'No mini websites match that search.'}
+                </td>
+              </tr>
             ) : rows.map((s) => {
               const Icon = iconFor(s.type)
               const isRemoved = removed.has(s.slug)
@@ -105,7 +137,9 @@ export default function AdminMiniSitesPage() {
                   </td>
                   <td className="px-5 py-3 text-sand-500">{s.city}</td>
                   <td className="px-5 py-3">
-                    <span className="rounded-full bg-palm/10 px-2.5 py-1 text-xs font-semibold text-palm">Admin</span>
+                    <span className="rounded-full bg-palm/10 px-2.5 py-1 text-xs font-semibold text-palm">
+                      {s.listedBy === 'user' ? 'User' : 'Admin'}
+                    </span>
                   </td>
                   <td className="px-5 py-3">
                     {isRemoved

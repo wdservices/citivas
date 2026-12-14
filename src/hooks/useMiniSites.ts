@@ -1,19 +1,18 @@
 import { useEffect, useState } from "react";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { MINI_SITES, MiniSite, propertyDocToMiniSite, marketplaceDocToMiniSite } from "@/content/miniSites";
+import { MiniSite, propertyDocToMiniSite, marketplaceDocToMiniSite } from "@/content/miniSites";
 
 /**
- * Mini sites combine three sources:
- *  1. the curated seed catalogue (`listedBy: "admin"`),
- *  2. properties users list from the dashboard (`house_listings`), and
- *  3. property listings from the marketplace (`marketplace`) — these are
+ * Mini sites are built from live Firestore data only:
+ *  1. properties users list from the dashboard (`house_listings`), and
+ *  2. property listings from the marketplace (`marketplace`) — these are
  *     mapped onto the same MiniSite shape so all render identically.
  * Anything an admin deletes is recorded in `mini_site_removals/{slug}`.
- * Firestore failures degrade gracefully to the seed list.
+ * No seeded/demo listings are shown; an empty result is a valid state.
  */
 export function useMiniSites() {
-  const [sites, setSites] = useState<MiniSite[]>(MINI_SITES);
+  const [sites, setSites] = useState<MiniSite[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -46,15 +45,15 @@ export function useMiniSites() {
                 .filter((s) => PROPERTY_RE.test(s.type) || PROPERTY_RE.test(s.propertyType ?? ""))
             : [];
 
-        // Merge all sources, dedupe by slug (house_listings wins over marketplace over seed)
+        // Merge live sources, dedupe by slug (house_listings wins over marketplace)
         const slugMap = new Map<string, MiniSite>();
-        for (const s of [...MINI_SITES, ...mpSites, ...userSites]) {
+        for (const s of [...mpSites, ...userSites]) {
           if (!slugMap.has(s.slug)) slugMap.set(s.slug, s);
         }
         const all = Array.from(slugMap.values()).filter((s) => !removed.has(s.slug));
         if (active) setSites(all);
       } catch {
-        if (active) setSites(MINI_SITES);
+        if (active) setSites([]);
       } finally {
         if (active) setLoading(false);
       }

@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import SEO from "@/components/SEO";
 import StampIcon from "@/components/StampIcon";
 import { useToast } from "@/hooks/use-toast";
-import { getMiniSite, findMiniSite, formatNaira, MINI_SITE_TYPE_LABEL } from "@/content/miniSites";
+import { findMiniSite, formatNaira, MINI_SITE_TYPE_LABEL } from "@/content/miniSites";
 import { getAmenityInfo } from "@/lib/amenityIcons";
 import { useMiniSites } from "@/hooks/useMiniSites";
 import { db } from "@/lib/firebase";
@@ -48,7 +48,7 @@ const MiniSitePage = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { sites, loading } = useMiniSites();
-  const site = findMiniSite(sites, slug) ?? getMiniSite(slug);
+  const site = findMiniSite(sites, slug);
 
   const [cart, setCart] = useState<Record<string, number>>({});
   const [activeSection, setActiveSection] = useState<string>("All");
